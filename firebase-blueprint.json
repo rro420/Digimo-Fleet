@@ -1,0 +1,120 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Private authenticated user profile containing PII and assigned workspace role.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "department": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "role": { "type": "string", "enum": ["EMPLOYEE", "DRIVER", "MANAGER", "ADMIN"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "name", "department", "role", "createdAt", "updatedAt"]
+    },
+    "DriverProfile": {
+      "title": "DriverProfile",
+      "description": "Operational driver roster record (non-PII) for dispatch matching and availability.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "department": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "availability": { "type": "string", "enum": ["AVAILABLE", "ON_TRIP", "OFF_DUTY"] },
+        "assignedVehicleId": { "type": "string", "maxLength": 128 },
+        "assignedVehiclePlate": { "type": "string", "maxLength": 32 },
+        "rating": { "type": "number" },
+        "completedTrips": { "type": "integer" },
+        "isActive": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "displayName", "department", "availability", "isActive", "updatedAt"]
+    },
+    "Vehicle": {
+      "title": "Vehicle",
+      "description": "Shared company fleet vehicle available for Ride + Driver, Self-Drive QR pickup, or Delivery.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "plateNumber": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "makeModel": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "category": { "type": "string", "enum": ["SEDAN", "SUV", "VAN", "EV_COMPACT"] },
+        "seats": { "type": "integer" },
+        "qrCodeToken": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["AVAILABLE", "IN_USE", "MAINTENANCE"] },
+        "odometerKm": { "type": "integer" },
+        "fuelPercent": { "type": "integer" },
+        "activeTripId": { "type": "string", "maxLength": 128 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "plateNumber", "makeModel", "category", "seats", "qrCodeToken", "status", "odometerKm", "fuelPercent", "isActive", "createdAt", "updatedAt"]
+    },
+    "MobilityRequest": {
+      "title": "MobilityRequest",
+      "description": "Unified 5-step workplace movement request supporting Ride + Driver, Self-Drive, and Delivery with on-trip-only location gating.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "requesterUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "requesterName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "department": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "mode": { "type": "string", "enum": ["RIDE_DRIVER", "SELF_DRIVE", "DELIVERY"] },
+        "status": { "type": "string", "enum": ["REQUESTED", "APPROVED", "MATCHING", "ASSIGNED", "ON_TRIP", "COMPLETED", "REJECTED", "CANCELLED"] },
+        "pickupAddress": { "type": "string", "minLength": 2, "maxLength": 240 },
+        "pickupLat": { "type": "number" },
+        "pickupLng": { "type": "number" },
+        "dropoffAddress": { "type": "string", "minLength": 2, "maxLength": 240 },
+        "dropoffLat": { "type": "number" },
+        "dropoffLng": { "type": "number" },
+        "scheduledAt": { "type": "string", "minLength": 4, "maxLength": 64 },
+        "purpose": { "type": "string", "minLength": 2, "maxLength": 240 },
+        "estimatedCost": { "type": "number" },
+        "passengers": { "type": "integer" },
+        "packageDetails": { "type": "string", "maxLength": 240 },
+        "assignedDriverId": { "type": "string", "maxLength": 128 },
+        "assignedDriverUid": { "type": "string", "maxLength": 128 },
+        "assignedDriverName": { "type": "string", "maxLength": 120 },
+        "assignedVehicleId": { "type": "string", "maxLength": 128 },
+        "assignedVehiclePlate": { "type": "string", "maxLength": 32 },
+        "declinedDriverIds": { "type": "array" },
+        "managerDecisionNote": { "type": "string", "maxLength": 240 },
+        "pickupEtaMins": { "type": "integer" },
+        "liveLat": { "type": "number" },
+        "liveLng": { "type": "number" },
+        "pickupOdometerKm": { "type": "integer" },
+        "returnOdometerKm": { "type": "integer" },
+        "conditionNotes": { "type": "string", "maxLength": 300 },
+        "podRecipient": { "type": "string", "maxLength": 120 },
+        "podSignatureData": { "type": "string", "maxLength": 120000 },
+        "podNotes": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "requesterUid", "requesterName", "department", "mode", "status", "pickupAddress", "pickupLat", "pickupLng", "dropoffAddress", "dropoffLat", "dropoffLng", "scheduledAt", "purpose", "estimatedCost", "declinedDriverIds", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Private user account documents strictly isolated to document owner and admins."
+    },
+    "/drivers/{driverId}": {
+      "schema": { "$ref": "#/entities/DriverProfile" },
+      "description": "Operational driver profiles and live availability status for dispatch matching."
+    },
+    "/vehicles/{vehicleId}": {
+      "schema": { "$ref": "#/entities/Vehicle" },
+      "description": "Fleet vehicle inventory with QR tokens, odometer readings, and real-time availability."
+    },
+    "/requests/{requestId}": {
+      "schema": { "$ref": "#/entities/MobilityRequest" },
+      "description": "Five-step workplace mobility requests covering Ride + Driver, Self-Drive, and Delivery."
+    }
+  }
+}

@@ -1,0 +1,367 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Global Hardened Primitives
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'binary.ai.lx@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalNumber(data, field, minVal, maxVal) {
+      return !(field in data) || data[field] == null || (data[field] is number && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    function isValidStringList(listVal, maxItems) {
+      return listVal is list &&
+        listVal.size() <= maxItems &&
+        (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() <= 128));
+    }
+
+    function isParticipantOfTrip(tripId) {
+      return tripId is string &&
+        isValidId(tripId) &&
+        exists(/databases/$(database)/documents/requests/$(tripId)) && (
+          get(/databases/$(database)/documents/requests/$(tripId)).data.requesterUid == request.auth.uid ||
+          get(/databases/$(database)/documents/requests/$(tripId)).data.assignedDriverUid == request.auth.uid
+        );
+    }
+
+    // =========================================================================
+    // Validation Blueprints (Anti-Update-Gap)
+    // =========================================================================
+    function isValidUserAccount(data, expectedUid) {
+      return data.keys().hasAll(['uid', 'email', 'name', 'department', 'role', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'name', 'department', 'role', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid == expectedUid && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.department is string && data.department.size() >= 1 && data.department.size() <= 80 &&
+        data.role in ['EMPLOYEE', 'DRIVER', 'MANAGER', 'ADMIN'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDriverProfile(data, driverId) {
+      return data.keys().hasAll(['id', 'uid', 'displayName', 'department', 'availability', 'isActive', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'uid', 'displayName', 'department', 'availability', 'assignedVehicleId', 'assignedVehiclePlate', 'rating', 'completedTrips', 'isActive', 'updatedAt']) &&
+        data.id is string && data.id == driverId && isValidId(data.id) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.department is string && data.department.size() >= 1 && data.department.size() <= 80 &&
+        data.availability in ['AVAILABLE', 'ON_TRIP', 'OFF_DUTY'] &&
+        isOptionalString(data, 'assignedVehicleId', 128) &&
+        isOptionalString(data, 'assignedVehiclePlate', 32) &&
+        isOptionalNumber(data, 'rating', 0, 5) &&
+        isOptionalNumber(data, 'completedTrips', 0, 100000) &&
+        data.isActive is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidVehicle(data, vehicleId) {
+      return data.keys().hasAll(['id', 'plateNumber', 'makeModel', 'category', 'seats', 'qrCodeToken', 'status', 'odometerKm', 'fuelPercent', 'isActive', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'plateNumber', 'makeModel', 'category', 'seats', 'qrCodeToken', 'status', 'odometerKm', 'fuelPercent', 'activeTripId', 'isActive', 'createdAt', 'updatedAt']) &&
+        data.id is string && data.id == vehicleId && isValidId(data.id) &&
+        data.plateNumber is string && data.plateNumber.size() >= 2 && data.plateNumber.size() <= 32 &&
+        data.makeModel is string && data.makeModel.size() >= 2 && data.makeModel.size() <= 100 &&
+        data.category in ['SEDAN', 'SUV', 'VAN', 'EV_COMPACT'] &&
+        data.seats is int && data.seats >= 1 && data.seats <= 24 &&
+        data.qrCodeToken is string && data.qrCodeToken.size() >= 4 && data.qrCodeToken.size() <= 64 && data.qrCodeToken.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.status in ['AVAILABLE', 'IN_USE', 'MAINTENANCE'] &&
+        data.odometerKm is int && data.odometerKm >= 0 && data.odometerKm <= 2000000 &&
+        data.fuelPercent is int && data.fuelPercent >= 0 && data.fuelPercent <= 100 &&
+        isOptionalString(data, 'activeTripId', 128) &&
+        data.isActive is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isPrivacyCompliantTelemetry(data) {
+      return (
+        data.status == 'ON_TRIP' &&
+        isOptionalNumber(data, 'liveLat', -90, 90) &&
+        isOptionalNumber(data, 'liveLng', -180, 180)
+      ) || (
+        data.status != 'ON_TRIP' &&
+        (!('liveLat' in data) || data.liveLat == null) &&
+        (!('liveLng' in data) || data.liveLng == null)
+      );
+    }
+
+    function isValidMobilityRequest(data, requestId) {
+      return data.keys().hasAll([
+          'id', 'requesterUid', 'requesterName', 'department', 'mode', 'status',
+          'pickupAddress', 'pickupLat', 'pickupLng', 'dropoffAddress', 'dropoffLat', 'dropoffLng',
+          'scheduledAt', 'purpose', 'estimatedCost', 'declinedDriverIds', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'requesterUid', 'requesterName', 'department', 'mode', 'status',
+          'pickupAddress', 'pickupLat', 'pickupLng', 'dropoffAddress', 'dropoffLat', 'dropoffLng',
+          'scheduledAt', 'purpose', 'estimatedCost', 'passengers', 'packageDetails',
+          'assignedDriverId', 'assignedDriverUid', 'assignedDriverName',
+          'assignedVehicleId', 'assignedVehiclePlate', 'declinedDriverIds',
+          'managerDecisionNote', 'pickupEtaMins', 'liveLat', 'liveLng',
+          'pickupOdometerKm', 'returnOdometerKm', 'conditionNotes',
+          'podRecipient', 'podSignatureData', 'podNotes', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id is string && data.id == requestId && isValidId(data.id) &&
+        data.requesterUid is string && data.requesterUid.size() >= 1 && data.requesterUid.size() <= 128 &&
+        data.requesterName is string && data.requesterName.size() >= 1 && data.requesterName.size() <= 120 &&
+        data.department is string && data.department.size() >= 1 && data.department.size() <= 80 &&
+        data.mode in ['RIDE_DRIVER', 'SELF_DRIVE', 'DELIVERY'] &&
+        data.status in ['REQUESTED', 'APPROVED', 'MATCHING', 'ASSIGNED', 'ON_TRIP', 'COMPLETED', 'REJECTED', 'CANCELLED'] &&
+        data.pickupAddress is string && data.pickupAddress.size() >= 2 && data.pickupAddress.size() <= 240 &&
+        data.pickupLat is number && data.pickupLat >= -90 && data.pickupLat <= 90 &&
+        data.pickupLng is number && data.pickupLng >= -180 && data.pickupLng <= 180 &&
+        data.dropoffAddress is string && data.dropoffAddress.size() >= 2 && data.dropoffAddress.size() <= 240 &&
+        data.dropoffLat is number && data.dropoffLat >= -90 && data.dropoffLat <= 90 &&
+        data.dropoffLng is number && data.dropoffLng >= -180 && data.dropoffLng <= 180 &&
+        data.scheduledAt is string && data.scheduledAt.size() >= 4 && data.scheduledAt.size() <= 64 &&
+        data.purpose is string && data.purpose.size() >= 2 && data.purpose.size() <= 240 &&
+        data.estimatedCost is number && data.estimatedCost >= 0 && data.estimatedCost <= 50000 &&
+        isOptionalNumber(data, 'passengers', 0, 24) &&
+        isOptionalString(data, 'packageDetails', 240) &&
+        isOptionalString(data, 'assignedDriverId', 128) &&
+        isOptionalString(data, 'assignedDriverUid', 128) &&
+        isOptionalString(data, 'assignedDriverName', 120) &&
+        isOptionalString(data, 'assignedVehicleId', 128) &&
+        isOptionalString(data, 'assignedVehiclePlate', 32) &&
+        isValidStringList(data.declinedDriverIds, 20) &&
+        isOptionalString(data, 'managerDecisionNote', 240) &&
+        isOptionalNumber(data, 'pickupEtaMins', 0, 1440) &&
+        isOptionalNumber(data, 'pickupOdometerKm', 0, 2000000) &&
+        isOptionalNumber(data, 'returnOdometerKm', 0, 2000000) &&
+        isOptionalString(data, 'conditionNotes', 300) &&
+        isOptionalString(data, 'podRecipient', 120) &&
+        isOptionalString(data, 'podSignatureData', 120000) &&
+        isOptionalString(data, 'podNotes', 240) &&
+        isPrivacyCompliantTelemetry(data) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // Collection Rules
+    // =========================================================================
+
+    match /admins/{adminId} {
+      allow get: if isVerifiedUser() && isValidId(adminId) && (request.auth.uid == adminId || isAdmin());
+      allow list: if false;
+      allow create, update, delete: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isVerifiedUser() && (resource.data.uid == request.auth.uid || isBootstrapAdmin());
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        isValidUserAccount(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (incoming().role == 'EMPLOYEE' || isAdmin());
+      allow update: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidUserAccount(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            request.auth.uid == userId &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'department', 'updatedAt'])
+          )
+        );
+      allow delete: if false;
+    }
+
+    match /drivers/{driverId} {
+      allow get: if isVerifiedUser() && isValidId(driverId) && (
+        existing().isActive == true || existing().uid == request.auth.uid || isAdmin()
+      );
+      allow list: if isVerifiedUser() && (
+        resource.data.isActive == true || resource.data.uid == request.auth.uid || isBootstrapAdmin()
+      );
+      allow create: if isVerifiedUser() &&
+        isValidId(driverId) &&
+        isValidDriverProfile(incoming(), driverId) &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow update: if isVerifiedUser() &&
+        isValidId(driverId) &&
+        isValidDriverProfile(incoming(), driverId) &&
+        incoming().id == existing().id &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            existing().uid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['availability', 'updatedAt'])
+          )
+        );
+      allow delete: if isVerifiedUser() && isValidId(driverId) && isAdmin();
+    }
+
+    match /vehicles/{vehicleId} {
+      allow get: if isVerifiedUser() && isValidId(vehicleId) && (existing().isActive == true || isAdmin());
+      allow list: if isVerifiedUser() && (resource.data.isActive == true || isBootstrapAdmin());
+      allow create: if isVerifiedUser() &&
+        isValidId(vehicleId) &&
+        isValidVehicle(incoming(), vehicleId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow update: if isVerifiedUser() &&
+        isValidId(vehicleId) &&
+        isValidVehicle(incoming(), vehicleId) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            // Action: Authorized trip participant checks out an AVAILABLE vehicle
+            existing().isActive == true &&
+            existing().status == 'AVAILABLE' &&
+            incoming().status == 'IN_USE' &&
+            isParticipantOfTrip(incoming().activeTripId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'odometerKm', 'fuelPercent', 'activeTripId', 'updatedAt'])
+          ) || (
+            // Action: Authorized trip participant returns an IN_USE vehicle
+            existing().isActive == true &&
+            existing().status == 'IN_USE' &&
+            incoming().status == 'AVAILABLE' &&
+            incoming().activeTripId == null &&
+            isParticipantOfTrip(existing().activeTripId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'odometerKm', 'fuelPercent', 'activeTripId', 'updatedAt'])
+          )
+        );
+      allow delete: if isVerifiedUser() && isValidId(vehicleId) && isAdmin();
+    }
+
+    match /requests/{requestId} {
+      allow get: if isVerifiedUser() && isValidId(requestId) && (
+        existing().requesterUid == request.auth.uid ||
+        existing().assignedDriverUid == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isVerifiedUser() && (
+        resource.data.requesterUid == request.auth.uid ||
+        resource.data.assignedDriverUid == request.auth.uid ||
+        isBootstrapAdmin()
+      );
+      allow create: if isVerifiedUser() &&
+        isValidId(requestId) &&
+        isValidMobilityRequest(incoming(), requestId) &&
+        incoming().requesterUid == request.auth.uid &&
+        incoming().status == 'REQUESTED' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(requestId) &&
+        isValidMobilityRequest(incoming(), requestId) &&
+        incoming().id == existing().id &&
+        incoming().requesterUid == existing().requesterUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            !(existing().status in ['COMPLETED', 'REJECTED', 'CANCELLED']) && (
+              // Action 1: Requester cancels pending request
+              (
+                existing().requesterUid == request.auth.uid &&
+                existing().status == 'REQUESTED' &&
+                incoming().status == 'CANCELLED' &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+              ) ||
+              // Action 2: Self-Drive QR Pickup Check-in by Requester
+              (
+                existing().requesterUid == request.auth.uid &&
+                existing().mode == 'SELF_DRIVE' &&
+                existing().status == 'APPROVED' &&
+                incoming().status == 'ON_TRIP' &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'pickupOdometerKm', 'conditionNotes', 'liveLat', 'liveLng', 'updatedAt'])
+              ) ||
+              // Action 3: Self-Drive QR Return & Close by Requester (Auto-Off Privacy)
+              (
+                existing().requesterUid == request.auth.uid &&
+                existing().mode == 'SELF_DRIVE' &&
+                existing().status == 'ON_TRIP' &&
+                incoming().status == 'COMPLETED' &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'returnOdometerKm', 'conditionNotes', 'liveLat', 'liveLng', 'updatedAt'])
+              ) ||
+              // Action 4: Assigned Driver accepts offer
+              (
+                existing().assignedDriverUid == request.auth.uid &&
+                existing().status == 'MATCHING' &&
+                incoming().status == 'ASSIGNED' &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'pickupEtaMins', 'updatedAt'])
+              ) ||
+              // Action 5: Assigned Driver declines & triggers Auto-Rematch
+              (
+                existing().assignedDriverUid == request.auth.uid &&
+                existing().status == 'MATCHING' &&
+                incoming().status == 'MATCHING' &&
+                incoming().declinedDriverIds.size() == existing().declinedDriverIds.size() + 1 &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['assignedDriverId', 'assignedDriverUid', 'assignedDriverName', 'assignedVehicleId', 'assignedVehiclePlate', 'declinedDriverIds', 'pickupEtaMins', 'updatedAt'])
+              ) ||
+              // Action 6: Assigned Driver starts trip (enables On-Trip GPS)
+              (
+                existing().assignedDriverUid == request.auth.uid &&
+                existing().status == 'ASSIGNED' &&
+                incoming().status == 'ON_TRIP' &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'liveLat', 'liveLng', 'pickupEtaMins', 'updatedAt'])
+              ) ||
+              // Action 7: Live On-Trip GPS update
+              (
+                (existing().assignedDriverUid == request.auth.uid || (existing().mode == 'SELF_DRIVE' && existing().requesterUid == request.auth.uid)) &&
+                existing().status == 'ON_TRIP' &&
+                incoming().status == 'ON_TRIP' &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['liveLat', 'liveLng', 'pickupEtaMins', 'updatedAt'])
+              ) ||
+              // Action 8: Assigned Driver completes trip or Delivery POD (Auto-Off Privacy)
+              (
+                existing().assignedDriverUid == request.auth.uid &&
+                existing().status == 'ON_TRIP' &&
+                incoming().status == 'COMPLETED' &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'liveLat', 'liveLng', 'podRecipient', 'podSignatureData', 'podNotes', 'updatedAt'])
+              )
+            )
+          )
+        );
+      allow delete: if isVerifiedUser() && isValidId(requestId) && isAdmin();
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Digimo Fleet",
+  "description": "Workplace mobility platform unifying Ride + Driver, Self-Drive QR car reservations, and inter-site Delivery with approvals, auto-rematch dispatch, and on-trip privacy-by-design live tracking.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
